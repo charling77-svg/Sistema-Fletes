@@ -1,0 +1,78 @@
+import streamlit as st
+import pdfplumber
+import re
+import os
+from openpyxl import Workbook, load_workbook
+
+ARCHIVO_EXCEL = "registros_fletes.xlsx"
+
+def extraer_datos(file):
+    texto = ""
+
+    with pdfplumber.open(file) as pdf:
+        for pagina in pdf.pages:
+            texto += pagina.extract_text() + "\n"
+
+    fecha = re.search(r"FECHA DE EMISION:\s*(\d{4}-\d{2}-\d{2})", texto)
+    fecha = fecha.group(1) if fecha else "No encontrada"
+
+    guia = re.search(r"NUMERO\s*(\d{15})", texto)
+    guia = guia.group(1) if guia else "No encontrado"
+
+    clientes = re.findall(r"NOMBRE/RAZON SOCIAL:\s*(.+?)\s*IDENTIFICACION", texto)
+    cliente = clientes[1] if len(clientes) > 1 else "No encontrado"
+
+    placa = re.search(r"PLACA:\s*([A-Z0-9\-]+)", texto)
+    placa = placa.group(1) if placa else "No encontrada"
+
+    quintales = 0
+
+    match_20lbs = re.search(r"(\d+\.?\d*)\s+.*20LBS", texto)
+    if match_20lbs:
+        unidades = float(match_20lbs.group(1))
+        quintales += (unidades * 20) / 100
+
+    match_integral = re.search(r"(\d+\.?\d*)\s+SUPERMAXI ARROZ INTEGRAL", texto)
+    if match_integral:
+        unidades = float(match_integral.group(1))
+        kg_total = unidades * 26
+        libras = kg_total * 2.20462
+        quintales += libras / 100
+
+    return fecha, guia, cliente, placa, round(quintales, 2)
+
+
+def guardar_en_excel(datos):
+    if not os.path.exists(ARCHIVO_EXCEL):
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Fecha","Guía","Cliente","Placa","Quintales","Precio","Total"])
+    else:
+        wb = load_workbook(ARCHIVO_EXCEL)
+        ws = wb.active
+
+    ws.append(datos)
+    wb.save(ARCHIVO_EXCEL)
+
+
+st.title("🚛 Sistema de Fletes")
+
+archivo = st.file_uploader("Sube tu guía PDF", type=["pdf"])
+
+if archivo:
+    fecha, guia, cliente, placa, quintales = extraer_datos(archivo)
+
+    st.write("📅 Fecha:", fecha)
+    st.write("🧾 Guía:", guia)
+    st.write("👤 Cliente:", cliente)
+    st.write("🚛 Placa:", placa)
+    st.write("📦 Quintales:", quintales)
+
+    precio = st.number_input("💲 Precio por quintal", min_value=0.0)
+
+    total = quintales * precio
+    st.write("💰 Total:", round(total,2))
+
+    if st.button("Guardar"):
+        guardar_en_excel([fecha, guia, cliente, placa, quintales, precio, round(total,2)])
+        st.success("Guardado en Excel")
